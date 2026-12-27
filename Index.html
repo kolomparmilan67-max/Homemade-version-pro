@@ -1,0 +1,1017 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#000000" />
+<title>ForFun Vision (FFV) v2</title>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+<style>
+  :root {
+    --accent: #0af;
+    --accent2: #a06bff;
+    --glass: rgba(18, 20, 28, 0.52);
+    --glass-strong: rgba(18, 20, 28, 0.78);
+    --border: rgba(255, 255, 255, 0.22);
+    --shadow: 0 10px 40px rgba(0, 0, 0, 0.55);
+    --radius: 24px;
+  }
+
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: #000;
+    font-family: -apple-system, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+    color: #fff; user-select: none;
+  }
+
+  /* ============ PASSTHROUGH – TELJES KÉPERNYŐS ÉLŐ KAMERA ============ */
+  #passthrough {
+    position: fixed; inset: 0;
+    width: 100vw; height: 100vh;
+    object-fit: cover;
+    z-index: 0;
+    background: #000;
+    /* finom színszűrés, hogy hologramok olvashatóak legyenek */
+    filter: brightness(0.92) contrast(1.06) saturate(1.05);
+  }
+
+  /* Finom vignette + enyhe fókusz, hogy a hologramok kiemelkedjenek */
+  #vignette {
+    position: fixed; inset: 0;
+    pointer-events: none;
+    z-index: 1;
+    background:
+      radial-gradient(ellipse at 50% 50%, rgba(0,0,0,0) 45%, rgba(0,0,0,0.35) 100%);
+  }
+
+  /* ============ HUD ============ */
+  #hud {
+    position: fixed; top: env(safe-area-inset-top, 12px); left: 50%;
+    transform: translateX(-50%);
+    z-index: 50;
+    display: flex; gap: 10px; align-items: center;
+    padding: 8px 18px;
+    background: var(--glass);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    backdrop-filter: blur(20px) saturate(180%);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    box-shadow: var(--shadow);
+    font-size: 13px; letter-spacing: 0.4px;
+  }
+  #hud .dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: #0f0; box-shadow: 0 0 10px #0f0;
+    animation: pulse 1.6s infinite;
+  }
+  @keyframes pulse { 50% { opacity: 0.35; } }
+  #hud #mode { color: var(--accent); font-weight: 600; }
+
+  /* ============ TÉRBELI APP-RÁCS ============ */
+  #appGrid {
+    position: fixed;
+    top: 14vh; left: 50%;
+    transform: translateX(-50%) perspective(1400px) rotateX(2deg);
+    z-index: 10;
+    display: grid;
+    grid-template-columns: repeat(3, 92px);
+    gap: 26px;
+    transition: opacity 0.4s ease, transform 0.4s ease;
+  }
+  #appGrid.hidden {
+    opacity: 0; pointer-events: none;
+    transform: translateX(-50%) perspective(1400px) rotateX(2deg) scale(0.85);
+  }
+
+  .app {
+    width: 92px; height: 92px;
+    border-radius: 28px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 38px;
+    background: radial-gradient(circle at 30% 25%, rgba(255,255,255,0.38), rgba(255,255,255,0.06));
+    border: 1px solid var(--border);
+    backdrop-filter: blur(16px) saturate(180%);
+    -webkit-backdrop-filter: blur(16px) saturate(180%);
+    box-shadow: var(--shadow), inset 0 0 20px rgba(255,255,255,0.14);
+    cursor: pointer;
+    transition: transform 0.2s ease, box-shadow 0.3s ease, background 0.3s ease;
+    position: relative;
+    /* lebegő animáció */
+    animation: float 6s ease-in-out infinite;
+  }
+  @keyframes float {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-6px); }
+  }
+  .app:nth-child(2n) { animation-delay: -1.5s; }
+  .app:nth-child(3n) { animation-delay: -3s; }
+
+  .app.hover {
+    animation: none;
+    transform: scale(1.16) translateZ(30px);
+    box-shadow: 0 0 36px var(--accent), inset 0 0 24px rgba(255,255,255,0.4);
+    background: radial-gradient(circle at 30% 25%, rgba(255,255,255,0.6), rgba(255,255,255,0.18));
+    z-index: 20;
+  }
+  .app .label {
+    position: absolute; bottom: -24px; left: 50%;
+    transform: translateX(-50%);
+    font-size: 12px; letter-spacing: 0.4px;
+    opacity: 0.9; white-space: nowrap;
+    text-shadow: 0 1px 6px rgba(0,0,0,0.9);
+    pointer-events: none;
+  }
+
+  /* ============ APP ABLAK ============ */
+  #appWindow {
+    position: fixed;
+    left: 50%; top: 50%;
+    transform: translate(-50%, -50%) scale(0.9);
+    width: min(88vw, 640px);
+    max-height: 78vh;
+    z-index: 30;
+    padding: 22px;
+    background: var(--glass-strong);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    backdrop-filter: blur(26px) saturate(180%);
+    -webkit-backdrop-filter: blur(26px) saturate(180%);
+    box-shadow: var(--shadow);
+    opacity: 0; pointer-events: none;
+    transition: opacity 0.3s ease, transform 0.3s ease;
+    display: flex; flex-direction: column;
+    overflow: hidden;
+  }
+  #appWindow.show {
+    opacity: 1; pointer-events: auto;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  #appWindow .header {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 14px;
+  }
+  #appWindow .title {
+    font-size: 18px; font-weight: 600; letter-spacing: 0.4px;
+  }
+  #appWindow .close {
+    width: 34px; height: 34px;
+    border-radius: 50%;
+    background: rgba(255,255,255,0.12);
+    border: 1px solid var(--border);
+    color: #fff; font-size: 16px;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    transition: background 0.2s ease, transform 0.2s ease;
+  }
+  #appWindow .close:hover { background: rgba(255,80,80,0.4); transform: scale(1.1); }
+  #appWindow .content {
+    flex: 1; overflow-y: auto;
+    padding-right: 4px;
+  }
+  #appWindow .content::-webkit-scrollbar { width: 4px; }
+  #appWindow .content::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 2px; }
+
+  /* ============ DOCK ============ */
+  #dock {
+    position: fixed;
+    left: env(safe-area-inset-left, 14px);
+    top: 50%; transform: translateY(-50%);
+    z-index: 40;
+    display: flex; flex-direction: column; gap: 12px;
+    padding: 12px 8px;
+    background: var(--glass);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    backdrop-filter: blur(20px) saturate(180%);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    box-shadow: var(--shadow);
+  }
+  #dock button {
+    width: 40px; height: 40px;
+    border-radius: 50%;
+    background: rgba(255,255,255,0.10);
+    border: 1px solid rgba(255,255,255,0.18);
+    color: #fff; font-size: 16px;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    transition: background 0.2s ease, transform 0.2s ease;
+  }
+  #dock button:hover { background: rgba(255,255,255,0.24); transform: scale(1.1); }
+
+  /* ============ KAMERA KURZOR ============ */
+  #cursor {
+    position: fixed;
+    width: 30px; height: 30px;
+    border-radius: 50%;
+    border: 2px solid var(--accent);
+    background: radial-gradient(circle, rgba(0,170,255,0.5), transparent 70%);
+    box-shadow: 0 0 20px var(--accent);
+    pointer-events: none;
+    z-index: 999;
+    transform: translate(-50%, -50%);
+    transition: width 0.12s ease, height 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+    display: none;
+  }
+  #cursor.active { display: block; }
+  #cursor.pinch {
+    width: 46px; height: 46px;
+    background: radial-gradient(circle, rgba(160,107,255,0.65), transparent 70%);
+    border-color: var(--accent2);
+    box-shadow: 0 0 28px var(--accent2);
+  }
+
+  /* ============ KÉZ-KÖVETŐ SUGÁR ============ */
+  #ray {
+    position: fixed;
+    width: 2px; height: 2px;
+    background: linear-gradient(90deg, var(--accent), transparent);
+    border-radius: 2px;
+    pointer-events: none;
+    z-index: 998;
+    display: none;
+    transform-origin: 0 50%;
+    box-shadow: 0 0 12px var(--accent);
+  }
+  #ray.active { display: block; }
+
+  /* ============ PINCH RIPPLE ============ */
+  .ripple {
+    position: fixed;
+    width: 20px; height: 20px;
+    border-radius: 50%;
+    border: 2px solid var(--accent2);
+    pointer-events: none;
+    z-index: 997;
+    transform: translate(-50%, -50%);
+    animation: rippleAnim 0.6s ease-out forwards;
+  }
+  @keyframes rippleAnim {
+    to { width: 120px; height: 120px; opacity: 0; }
+  }
+
+  /* ============ APP-SPECIFIKUS TARTALMAK ============ */
+  .media-row { display: flex; gap: 14px; overflow-x: auto; padding-bottom: 6px; }
+  .media-row::-webkit-scrollbar { display: none; }
+  .media-card {
+    flex: 0 0 auto; width: 150px; height: 90px;
+    border-radius: 14px;
+    background: linear-gradient(135deg, #1b3a5c, #0a1a2a);
+    border: 1px solid rgba(255,255,255,0.18);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 13px; text-align: center; padding: 8px;
+    cursor: pointer;
+    transition: transform 0.18s ease, box-shadow 0.25s ease;
+  }
+  .media-card:hover, .media-card.hover {
+    transform: scale(1.06) translateY(-4px);
+    box-shadow: 0 0 22px var(--accent2);
+  }
+
+  .weather-big { font-size: 56px; font-weight: 300; text-align: center; margin: 10px 0; }
+  .weather-sub { text-align: center; opacity: 0.8; font-size: 14px; }
+  .weather-row { display: flex; justify-content: space-around; margin-top: 18px; }
+  .weather-day { text-align: center; font-size: 13px; opacity: 0.9; }
+
+  .calc-display {
+    background: rgba(0,0,0,0.35);
+    border-radius: 14px;
+    padding: 16px; text-align: right;
+    font-size: 28px; font-weight: 300;
+    margin-bottom: 14px;
+    min-height: 62px;
+    word-break: break-all;
+  }
+  .calc-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+  }
+  .calc-btn {
+    padding: 16px 0;
+    border-radius: 14px;
+    background: rgba(255,255,255,0.10);
+    border: 1px solid rgba(255,255,255,0.16);
+    color: #fff; font-size: 18px;
+    cursor: pointer;
+    transition: background 0.15s ease;
+  }
+  .calc-btn:hover { background: rgba(255,255,255,0.22); }
+  .calc-btn.op { background: rgba(0,170,255,0.28); }
+  .calc-btn.eq { background: rgba(160,107,255,0.35); }
+
+  .note-area {
+    width: 100%; min-height: 180px;
+    background: rgba(0,0,0,0.3);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 14px;
+    color: #fff; font-size: 15px;
+    resize: none; font-family: inherit;
+    outline: none;
+  }
+
+  .calendar-grid {
+    display: grid; grid-template-columns: repeat(7, 1fr);
+    gap: 6px; text-align: center; font-size: 13px;
+  }
+  .calendar-grid .day {
+    padding: 8px 0; border-radius: 8px;
+    background: rgba(255,255,255,0.06);
+  }
+  .calendar-grid .day.today {
+    background: var(--accent); font-weight: 700;
+    box-shadow: 0 0 14px var(--accent);
+  }
+  .calendar-grid .head { opacity: 0.5; font-size: 11px; padding: 6px 0; }
+
+  .map-view {
+    width: 100%; height: 240px;
+    border-radius: 14px;
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+  .map-view iframe { width: 100%; height: 100%; border: 0; }
+
+  .game-canvas {
+    width: 100%; height: 260px;
+    background: #0a1220;
+    border-radius: 14px;
+    border: 1px solid var(--border);
+    display: block;
+  }
+
+  .settings-row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 12px 0;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+  }
+  .settings-row:last-child { border-bottom: none; }
+  .toggle {
+    width: 48px; height: 26px;
+    border-radius: 999px;
+    background: rgba(255,255,255,0.18);
+    position: relative; cursor: pointer;
+    transition: background 0.2s ease;
+  }
+  .toggle.on { background: var(--accent); }
+  .toggle::after {
+    content: ""; position: absolute;
+    top: 3px; left: 3px;
+    width: 20px; height: 20px;
+    border-radius: 50%;
+    background: #fff;
+    transition: transform 0.2s ease;
+  }
+  .toggle.on::after { transform: translateX(22px); }
+
+  /* ============ LAUNCH OVERLAY ============ */
+  #launch {
+    position: fixed; inset: 0;
+    z-index: 1000;
+    background: radial-gradient(circle at center, #0a1626, #000);
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    gap: 22px; text-align: center; padding: 24px;
+  }
+  #launch h1 {
+    font-size: 36px; margin: 0;
+    background: linear-gradient(90deg, var(--accent), var(--accent2));
+    -webkit-background-clip: text; background-clip: text;
+    color: transparent; letter-spacing: 1px;
+  }
+  #launch p { margin: 0; max-width: 480px; opacity: 0.8; line-height: 1.5; font-size: 14px; }
+  #launch button {
+    padding: 14px 36px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--accent), var(--accent2));
+    border: none; color: #fff;
+    font-size: 16px; font-weight: 600;
+    cursor: pointer;
+    box-shadow: 0 0 30px rgba(0,170,255,0.5);
+    transition: transform 0.2s ease;
+  }
+  #launch button:hover { transform: scale(1.06); }
+  #launch .hint { font-size: 12px; opacity: 0.55; }
+
+  /* ============ SÚGÓ ============ */
+  #help {
+    position: fixed; bottom: env(safe-area-inset-bottom, 14px); left: 50%;
+    transform: translateX(-50%);
+    z-index: 45;
+    padding: 8px 16px;
+    background: var(--glass);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    backdrop-filter: blur(14px);
+    font-size: 12px; opacity: 0.85;
+    white-space: nowrap;
+  }
+
+  /* ============ MOBIL OPTIMALIZÁLÁS ============ */
+  @media (max-width: 720px) {
+    #appGrid { grid-template-columns: repeat(3, 68px); gap: 16px; top: 12vh; }
+    .app { width: 68px; height: 68px; font-size: 28px; border-radius: 20px; }
+    .app .label { font-size: 10px; bottom: -18px; }
+    #appWindow { width: 94vw; max-height: 82vh; padding: 16px; }
+    .calc-btn { padding: 12px 0; font-size: 16px; }
+    .media-card { width: 120px; height: 74px; font-size: 11px; }
+    #help { font-size: 10px; padding: 6px 12px; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ============ PASSTHROUGH ============ -->
+<video id="passthrough" autoplay playsinline muted></video>
+<div id="vignette"></div>
+
+<!-- ============ HUD ============ -->
+<div id="hud">
+  <span class="dot"></span>
+  <span>ForFun Vision</span>
+  <span id="mode">• Passthrough aktív</span>
+</div>
+
+<!-- ============ TÉRBELI APP-RÁCS ============ -->
+<div id="appGrid">
+  <div class="app" data-app="music">🎵<span class="label">Zene</span></div>
+  <div class="app" data-app="photos">🌸<span class="label">Fotók</span></div>
+  <div class="app" data-app="weather">⛅<span class="label">Időjárás</span></div>
+  <div class="app" data-app="calendar">📅<span class="label">Naptár</span></div>
+  <div class="app" data-app="calc">🧮<span class="label">Számológép</span></div>
+  <div class="app" data-app="notes">📝<span class="label">Jegyzet</span></div>
+  <div class="app" data-app="map">🗺️<span class="label">Térkép</span></div>
+  <div class="app" data-app="game">🎮<span class="label">Játék</span></div>
+  <div class="app" data-app="settings">⚙️<span class="label">Beállítások</span></div>
+</div>
+
+<!-- ============ APP ABLAK ============ -->
+<div id="appWindow">
+  <div class="header">
+    <div class="title" id="appTitle">App</div>
+    <div class="close" id="appClose">✕</div>
+  </div>
+  <div class="content" id="appContent"></div>
+</div>
+
+<!-- ============ DOCK ============ -->
+<div id="dock">
+  <button title="Kezdőlap" id="dockHome">🏠</button>
+  <button title="Kézmozgás" id="dockHand">✋</button>
+  <button title="Passthrough" id="dockCam">📷</button>
+  <button title="Teljes képernyő" id="dockFull">⛶</button>
+</div>
+
+<!-- ============ KURZOR + SUGÁR ============ -->
+<div id="cursor"></div>
+<div id="ray"></div>
+
+<!-- ============ SÚGÓ ============ -->
+<div id="help">👆 Mutass a kamerába • 🤏 Csippents a kattintáshoz • Vagy koppints a képernyőre</div>
+
+<!-- ============ INDÍTÓ OVERLAY ============ -->
+<div id="launch">
+  <h1>ForFun Vision</h1>
+  <p>A rendszer kizárólag a telefon <b>hátlapi kameráját</b> használja passthrough-ként. Engedélyezd a kamera-hozzáférést, és tartsd a telefont a szobád felé – a hologramok a valódi világon fognak lebegni.</p>
+  <button id="startBtn">▶ Indítás</button>
+  <div class="hint">Tipp: fekvő tájolás • jó megvilágítás • tartsd a tenyered a kamera elé</div>
+</div>
+
+<script>
+/* ============================================================
+   ForFun Vision (FFV) v2 – Mixed Reality OS
+   ============================================================ */
+
+const video      = document.getElementById('passthrough');
+const launch     = document.getElementById('launch');
+const startBtn   = document.getElementById('startBtn');
+const cursor     = document.getElementById('cursor');
+const ray        = document.getElementById('ray');
+const modeLabel  = document.getElementById('mode');
+const appGrid    = document.getElementById('appGrid');
+const appWindow  = document.getElementById('appWindow');
+const appTitle   = document.getElementById('appTitle');
+const appContent = document.getElementById('appContent');
+const appClose   = document.getElementById('appClose');
+
+/* ---------- 1. HÁTLAPI KAMERA (PASSTHROUGH) ---------- */
+async function startPassthrough() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: { exact: 'environment' },   // KIZÁRÓLAG hátlapi kamera
+        width:  { ideal: 1920 },
+        height: { ideal: 1080 }
+      },
+      audio: false
+    });
+    video.srcObject = stream;
+    await video.play();
+    modeLabel.textContent = '• Passthrough aktív';
+  } catch (err) {
+    console.warn('Hátlapi kamera nem érhető el, fallback:', err);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment' }, audio: false
+      });
+      video.srcObject = stream;
+      await video.play();
+      modeLabel.textContent = '• Passthrough (fallback)';
+    } catch (e2) {
+      modeLabel.textContent = '• Kamera nélkül – touch mód';
+      video.style.background = '#111';
+    }
+  }
+}
+
+/* ---------- 2. KÉZMOZGÁS (MediaPipe Hands) ---------- */
+let hands = null;
+let handCamera = null;
+let smoothedX = window.innerWidth / 2;
+let smoothedY = window.innerHeight / 2;
+let isPinching = false;
+let handActive = false;
+
+function initHands() {
+  if (typeof Hands === 'undefined') {
+    console.warn('MediaPipe Hands nem elérhető – touch fallback aktív.');
+    return;
+  }
+
+  hands = new Hands({
+    locateFile: (file) =>
+      `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+  });
+
+  hands.setOptions({
+    maxNumHands: 1,
+    modelComplexity: 0,
+    minDetectionConfidence: 0.6,
+    minTrackingConfidence: 0.6
+  });
+
+  hands.onResults(onHandResults);
+
+  handCamera = new Camera(video, {
+    onFrame: async () => {
+      try { await hands.send({ image: video }); } catch (e) {}
+    },
+    width: 640,
+    height: 480
+  });
+  handCamera.start();
+}
+
+function onHandResults(results) {
+  if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
+    handActive = false;
+    cursor.classList.remove('active', 'pinch');
+    ray.classList.remove('active');
+    return;
+  }
+
+  handActive = true;
+  const lm = results.multiHandLandmarks[0];
+  const indexTip = lm[8];
+  const thumbTip = lm[4];
+
+  // Tükrözés a felhasználó szemszögéhez
+  const nx = 1 - indexTip.x;
+  const ny = indexTip.y;
+
+  const targetX = nx * window.innerWidth;
+  const targetY = ny * window.innerHeight;
+
+  smoothedX += (targetX - smoothedX) * 0.35;
+  smoothedY += (targetY - smoothedY) * 0.35;
+
+  cursor.classList.add('active');
+  cursor.style.left = smoothedX + 'px';
+  cursor.style.top  = smoothedY + 'px';
+
+  // Sugár a kéz és a kurzor között (vizuális visszajelzés)
+  ray.classList.add('active');
+  ray.style.left = (window.innerWidth / 2) + 'px';
+  ray.style.top  = (window.innerHeight - 40) + 'px';
+  const dxRay = smoothedX - window.innerWidth / 2;
+  const dyRay = smoothedY - (window.innerHeight - 40);
+  const angle = Math.atan2(dyRay, dxRay);
+  const len = Math.hypot(dxRay, dyRay);
+  ray.style.width = len + 'px';
+  ray.style.transform = `rotate(${angle}rad)`;
+  ray.style.transformOrigin = '0 50%';
+
+  // Csippentés
+  const dx = indexTip.x - thumbTip.x;
+  const dy = indexTip.y - thumbTip.y;
+  const dist = Math.hypot(dx, dy);
+  const pinchNow = dist < 0.055;
+
+  if (pinchNow && !isPinching) {
+    isPinching = true;
+    cursor.classList.add('pinch');
+    spawnRipple(smoothedX, smoothedY);
+    triggerClickAt(smoothedX, smoothedY);
+  } else if (!pinchNow && isPinching) {
+    isPinching = false;
+    cursor.classList.remove('pinch');
+  }
+}
+
+function spawnRipple(x, y) {
+  const r = document.createElement('div');
+  r.className = 'ripple';
+  r.style.left = x + 'px';
+  r.style.top  = y + 'px';
+  document.body.appendChild(r);
+  setTimeout(() => r.remove(), 650);
+}
+
+/* ---------- 3. KATTINTÁS SZIMULÁLÁSA ---------- */
+function triggerClickAt(x, y) {
+  const el = document.elementFromPoint(x, y);
+  if (!el) return;
+
+  document.querySelectorAll('.hover').forEach(n => n.classList.remove('hover'));
+
+  const app = el.closest('.app');
+  if (app) {
+    app.classList.add('hover');
+    openApp(app.dataset.app);
+    return;
+  }
+
+  const mediaCard = el.closest('.media-card');
+  if (mediaCard) {
+    mediaCard.classList.add('hover');
+    setTimeout(() => mediaCard.classList.remove('hover'), 400);
+    return;
+  }
+
+  const calcBtn = el.closest('.calc-btn');
+  if (calcBtn) { calcBtn.click(); return; }
+
+  const toggle = el.closest('.toggle');
+  if (toggle) { toggle.click(); return; }
+
+  const close = el.closest('#appClose');
+  if (close) { closeApp(); return; }
+
+  const dockBtn = el.closest('#dock button');
+  if (dockBtn) { dockBtn.click(); }
+}
+
+/* ---------- 4. APPOK ---------- */
+const APP_TITLES = {
+  music:    '🎵 Zene',
+  photos:   '🌸 Fotók',
+  weather:  '⛅ Időjárás',
+  calendar: '📅 Naptár',
+  calc:     '🧮 Számológép',
+  notes:    '📝 Jegyzet',
+  map:      '🗺️ Térkép',
+  game:     '🎮 Játék',
+  settings: '⚙️ Beállítások'
+};
+
+function openApp(id) {
+  appTitle.textContent = APP_TITLES[id] || 'App';
+  appContent.innerHTML = '';
+  appContent.scrollTop = 0;
+  appWindow.classList.add('show');
+  appGrid.classList.add('hidden');
+
+  switch (id) {
+    case 'music':    renderMusic();    break;
+    case 'photos':   renderPhotos();   break;
+    case 'weather':  renderWeather();  break;
+    case 'calendar': renderCalendar(); break;
+    case 'calc':     renderCalc();     break;
+    case 'notes':    renderNotes();    break;
+    case 'map':      renderMap();      break;
+    case 'game':     renderGame();     break;
+    case 'settings': renderSettings(); break;
+  }
+}
+
+function closeApp() {
+  appWindow.classList.remove('show');
+  appGrid.classList.remove('hidden');
+}
+
+/* ---------- 5. SAJÁT APPOK TARTALMA ---------- */
+
+/* --- Zene --- */
+function renderMusic() {
+  appContent.innerHTML = `
+    <div class="media-row">
+      <div class="media-card">🎧 Lofi Chill</div>
+      <div class="media-card">🎸 Rock Classics</div>
+      <div class="media-card">🎹 Zongora</div>
+      <div class="media-card">🌊 Ocean Waves</div>
+      <div class="media-card">🎤 Pop Hits</div>
+    </div>
+    <p style="opacity:0.7;font-size:13px;margin-top:16px;">Válassz egy lejátszási listát – a hang a telefon hangszóróján szól.</p>
+    <div style="display:flex;gap:12px;margin-top:16px;align-items:center;">
+      <button class="calc-btn" style="flex:0 0 auto;padding:12px 20px;">⏮</button>
+      <button class="calc-btn op" style="flex:0 0 auto;padding:12px 24px;">▶</button>
+      <button class="calc-btn" style="flex:0 0 auto;padding:12px 20px;">⏭</button>
+      <div style="flex:1;height:6px;background:rgba(255,255,255,0.15);border-radius:3px;overflow:hidden;">
+        <div style="width:35%;height:100%;background:var(--accent);"></div>
+      </div>
+    </div>
+  `;
+}
+
+/* --- Fotók --- */
+function renderPhotos() {
+  const imgs = [
+    'https://picsum.photos/id/1015/300/200',
+    'https://picsum.photos/id/1016/300/200',
+    'https://picsum.photos/id/1018/300/200',
+    'https://picsum.photos/id/1019/300/200',
+    'https://picsum.photos/id/1024/300/200',
+    'https://picsum.photos/id/1025/300/200'
+  ];
+  appContent.innerHTML = `
+    <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;">
+      ${imgs.map(src => `<img src="${src}" style="width:100%;height:110px;object-fit:cover;border-radius:12px;border:1px solid var(--border);" />`).join('')}
+    </div>
+  `;
+}
+
+/* --- Időjárás --- */
+function renderWeather() {
+  appContent.innerHTML = `
+    <div class="weather-big">22°</div>
+    <div class="weather-sub">Budapest • Részben felhős</div>
+    <div class="weather-row">
+      <div class="weather-day">H<br>☀️<br>24°</div>
+      <div class="weather-day">K<br>⛅<br>21°</div>
+      <div class="weather-day">Sze<br>🌧️<br>18°</div>
+      <div class="weather-day">Cs<br>☀️<br>23°</div>
+      <div class="weather-day">P<br>⛅<br>20°</div>
+    </div>
+    <p style="opacity:0.6;font-size:12px;margin-top:18px;text-align:center;">Demo adatok – valós API-hoz OpenWeatherMap kulcs szükséges.</p>
+  `;
+}
+
+/* --- Naptár --- */
+function renderCalendar() {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const today = now.getDate();
+  const firstDay = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const monthNames = ['Január','Február','Március','Április','Május','Június','Július','Augusztus','Szeptember','Október','November','December'];
+  const dayNames = ['V','H','K','Sze','Cs','P','Szo'];
+
+  let html = `<div style="text-align:center;font-size:16px;margin-bottom:12px;">${year}. ${monthNames[month]}</div>`;
+  html += `<div class="calendar-grid">`;
+  dayNames.forEach(d => html += `<div class="head">${d}</div>`);
+  for (let i = 0; i < firstDay; i++) html += `<div></div>`;
+  for (let d = 1; d <= daysInMonth; d++) {
+    html += `<div class="day ${d === today ? 'today' : ''}">${d}</div>`;
+  }
+  html += `</div>`;
+  appContent.innerHTML = html;
+}
+
+/* --- Számológép --- */
+function renderCalc() {
+  let expr = '';
+  appContent.innerHTML = `
+    <div class="calc-display" id="calcDisplay">0</div>
+    <div class="calc-grid">
+      ${['C','⌫','%','/','7','8','9','*','4','5','6','-','1','2','3','+','0','.','=',''].map(k => {
+        let cls = 'calc-btn';
+        if (['/','*','-','+','%'].includes(k)) cls += ' op';
+        if (k === '=') cls += ' eq';
+        if (k === '') return `<div></div>`;
+        return `<button class="${cls}" data-k="${k}">${k}</button>`;
+      }).join('')}
+    </div>
+  `;
+  const display = document.getElementById('calcDisplay');
+  appContent.querySelectorAll('.calc-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const k = btn.dataset.k;
+      if (k === 'C') { expr = ''; display.textContent = '0'; }
+      else if (k === '⌫') { expr = expr.slice(0, -1); display.textContent = expr || '0'; }
+      else if (k === '=') {
+        try {
+          const result = Function('"use strict";return (' + expr + ')')();
+          display.textContent = result;
+          expr = String(result);
+        } catch { display.textContent = 'Hiba'; expr = ''; }
+      } else {
+        expr += k;
+        display.textContent = expr;
+      }
+    });
+  });
+}
+
+/* --- Jegyzet --- */
+function renderNotes() {
+  appContent.innerHTML = `
+    <textarea class="note-area" id="noteArea" placeholder="Írd ide a jegyzeted...">${localStorage.getItem('ffv_note') || ''}</textarea>
+    <p style="opacity:0.6;font-size:12px;margin-top:10px;">Automatikusan mentődik a telefon tárolójába.</p>
+  `;
+  const ta = document.getElementById('noteArea');
+  ta.addEventListener('input', () => {
+    localStorage.setItem('ffv_note', ta.value);
+  });
+}
+
+/* --- Térkép --- */
+function renderMap() {
+  appContent.innerHTML = `
+    <div class="map-view">
+      <iframe src="https://www.openstreetmap.org/export/embed.html?bbox=19.0%2C47.45%2C19.15%2C47.55&amp;layer=mapnik" loading="lazy"></iframe>
+    </div>
+    <p style="opacity:0.6;font-size:12px;margin-top:10px;">Budapest – OpenStreetMap (internet szükséges).</p>
+  `;
+}
+
+/* --- Játék: Kézmozgásos célpont-lövő --- */
+function renderGame() {
+  appContent.innerHTML = `
+    <canvas class="game-canvas" id="gameCanvas" width="600" height="260"></canvas>
+    <p style="opacity:0.7;font-size:13px;margin-top:10px;text-align:center;">🎯 Mozgasd a kurzort a célpontra és csippents!</p>
+  `;
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+  const targets = [];
+  let score = 0;
+
+  function spawn() {
+    targets.push({
+      x: 40 + Math.random() * (canvas.width - 80),
+      y: 40 + Math.random() * (canvas.height - 80),
+      r: 18 + Math.random() * 10,
+      life: 3.5
+    });
+  }
+  setInterval(spawn, 900);
+
+  function loop() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = 'rgba(10,18,32,0.6)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Score
+    ctx.fillStyle = '#fff';
+    ctx.font = '16px sans-serif';
+    ctx.fillText('Pont: ' + score, 14, 24);
+
+    // Célpontok
+    for (let i = targets.length - 1; i >= 0; i--) {
+      const t = targets[i];
+      t.life -= 0.016;
+      if (t.life <= 0) { targets.splice(i, 1); continue; }
+      ctx.beginPath();
+      ctx.arc(t.x, t.y, t.r, 0, Math.PI * 2);
+      const grad = ctx.createRadialGradient(t.x - t.r/3, t.y - t.r/3, 2, t.x, t.y, t.r);
+      grad.addColorStop(0, '#a06bff');
+      grad.addColorStop(1, '#0af');
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+      ctx.stroke();
+    }
+    requestAnimationFrame(loop);
+  }
+  loop();
+
+  // A kurzor mozgásával lőhetünk
+  const gameLoop = setInterval(() => {
+    if (!appWindow.classList.contains('show')) { clearInterval(gameLoop); return; }
+    const rect = canvas.getBoundingClientRect();
+    const cx = parseFloat(cursor.style.left) - rect.left;
+    const cy = parseFloat(cursor.style.top) - rect.top;
+    if (cx < 0 || cy < 0 || cx > rect.width || cy > rect.height) return;
+    if (isPinching) {
+      for (let i = targets.length - 1; i >= 0; i--) {
+        const t = targets[i];
+        const scaleX = canvas.width / rect.width;
+        const scaleY = canvas.height / rect.height;
+        const tx = t.x / scaleX;
+        const ty = t.y / scaleY;
+        if (Math.hypot(cx - tx, cy - ty) < t.r) {
+          targets.splice(i, 1);
+          score += 10;
+          break;
+        }
+      }
+    }
+  }, 120);
+}
+
+/* --- Beállítások --- */
+function renderSettings() {
+  appContent.innerHTML = `
+    <div class="settings-row">
+      <span>Kézmozgás-vezérlés</span>
+      <div class="toggle on" id="toggleHands"></div>
+    </div>
+    <div class="settings-row">
+      <span>Vignette effekt</span>
+      <div class="toggle on" id="toggleVignette"></div>
+    </div>
+    <div class="settings-row">
+      <span>Hang visszajelzés</span>
+      <div class="toggle" id="toggleSound"></div>
+    </div>
+    <div class="settings-row">
+      <span>Verzió</span>
+      <span style="opacity:0.6;font-size:13px;">FFV v2.0</span>
+    </div>
+  `;
+  document.getElementById('toggleHands').addEventListener('click', (e) => {
+    e.currentTarget.classList.toggle('on');
+    const on = e.currentTarget.classList.contains('on');
+    if (on) { initHands(); }
+    else { cursor.classList.remove('active'); ray.classList.remove('active'); }
+  });
+  document.getElementById('toggleVignette').addEventListener('click', (e) => {
+    e.currentTarget.classList.toggle('on');
+    document.getElementById('vignette').style.display =
+      e.currentTarget.classList.contains('on') ? 'block' : 'none';
+  });
+  document.getElementById('toggleSound').addEventListener('click', (e) => {
+    e.currentTarget.classList.toggle('on');
+  });
+}
+
+/* ---------- 6. TOUCH FALLBACK ---------- */
+document.addEventListener('pointerdown', (e) => {
+  if (launch.style.display !== 'none') return;
+  triggerClickAt(e.clientX, e.clientY);
+});
+
+/* ---------- 7. INDÍTÁS ---------- */
+startBtn.addEventListener('click', async () => {
+  launch.style.display = 'none';
+  await startPassthrough();
+  initHands();
+  try {
+    if (document.documentElement.requestFullscreen) {
+      await document.documentElement.requestFullscreen();
+    }
+  } catch (e) {}
+});
+
+/* ---------- 8. ABLAK ZÁRÁS ---------- */
+appClose.addEventListener('click', closeApp);
+
+/* ---------- 9. DOCK GOMBOK ---------- */
+document.getElementById('dockHome').addEventListener('click', () => {
+  closeApp();
+  document.querySelectorAll('.hover').forEach(n => n.classList.remove('hover'));
+});
+document.getElementById('dockHand').addEventListener('click', () => {
+  initHands();
+  modeLabel.textContent = '• Kézmozgás újraindítva';
+  setTimeout(() => modeLabel.textContent = '• Passthrough aktív', 2000);
+});
+document.getElementById('dockCam').addEventListener('click', () => {
+  startPassthrough();
+});
+document.getElementById('dockFull').addEventListener('click', () => {
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen();
+  else document.exitFullscreen();
+});
+
+/* ---------- 10. RESIZE ---------- */
+window.addEventListener('resize', () => {
+  smoothedX = window.innerWidth / 2;
+  smoothedY = window.innerHeight / 2;
+});
+
+/* ---------- 11. HOVER KÖVETÉS ---------- */
+setInterval(() => {
+  if (!cursor.classList.contains('active')) return;
+  const x = parseFloat(cursor.style.left);
+  const y = parseFloat(cursor.style.top);
+  const el = document.elementFromPoint(x, y);
+  document.querySelectorAll('.hover').forEach(n => {
+    if (!n.contains(el)) n.classList.remove('hover');
+  });
+  if (el) {
+    const app = el.closest('.app');
+    if (app) app.classList.add('hover');
+    const card = el.closest('.media-card');
+    if (card) card.classList.add('hover');
+  }
+}, 120);
+</script>
+
+</body>
+</html>
