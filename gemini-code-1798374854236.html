@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Spatial Vision Prototype</title>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; font-family: system-ui, sans-serif; }
+
+    /* Való világ háttér (hátsó kamera) */
+    #camVideo {
+      position: fixed; inset: 0; width: 100%; height: 100%;
+      object-fit: cover; z-index: 0;
+    }
+
+    /* Lebegő spatial ablakok */
+    .win {
+      position: fixed;
+      width: 310px;
+      height: 220px;
+      border-radius: 22px;
+      background: rgba(20, 24, 34, 0.62);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(255,255,255,0.22);
+      box-shadow: 0 18px 50px rgba(0,0,0,0.45);
+      color: #fff;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      z-index: 2;
+    }
+    .win-bar {
+      height: 38px; padding: 0 12px;
+      display: flex; align-items: center; justify-content: space-between;
+      background: rgba(255,255,255,0.08);
+      cursor: grab; font-size: 13px; font-weight: 600;
+    }
+    .win-body { flex: 1; padding: 10px; overflow: auto; }
+    .win-body iframe { width: 100%; height: 100%; border: 0; border-radius: 12px; background: #fff; }
+    textarea {
+      width: 100%; height: 100%; border: 0; border-radius: 12px;
+      background: rgba(0,0,0,0.35); color: #fff; padding: 8px; resize: none;
+    }
+
+    /* Virtuális kézkurzor */
+    #cursor {
+      position: fixed; width: 24px; height: 24px; border-radius: 50%;
+      border: 2px solid #5ef2c6; background: rgba(94, 242, 198, 0.25);
+      transform: translate(-50%, -50%); pointer-events: none; z-index: 9999;
+      transition: transform 40ms linear, background 80ms ease;
+    }
+    #cursor.pinch { background: rgba(255, 80, 120, 0.75); transform: translate(-50%, -50%) scale(1.35); }
+
+    /* Alsó dock */
+    #dock {
+      position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+      display: flex; gap: 10px; padding: 10px 14px; border-radius: 26px;
+      background: rgba(15, 18, 26, 0.72); backdrop-filter: blur(16px);
+      border: 1px solid rgba(255,255,255,0.18); z-index: 50;
+    }
+    .dock-btn {
+      border: 0; border-radius: 16px; padding: 9px 14px; color: #fff;
+      background: rgba(255,255,255,0.14); font-size: 13px; cursor: pointer;
+    }
+    #hud {
+      position: fixed; top: 12px; left: 12px; z-index: 60;
+      padding: 6px 12px; border-radius: 12px; font-size: 12px; color: #5ef2c6;
+      background: rgba(0,0,0,0.55);
+    }
+  </style>
+</head>
+<body>
+  <video id="camVideo" playsinline autoplay muted></video>
+  <div id="hud">Hátsó kamera indítása...</div>
+  <div id="cursor"></div>
+
+  <!-- 1. ablak: Jegyzet app -->
+  <div class="win" id="winNotes" style="left: 24px; top: 70px;">
+    <div class="win-bar" data-drag="winNotes"><span>Jegyzetek</span><span>⋮⋮</span></div>
+    <div class="win-body"><textarea placeholder="Írj ide valamit..."></textarea></div>
+  </div>
+
+  <!-- 2. ablak: Valódi webes app / beágyazott oldal -->
+  <div class="win" id="winWeb" style="left: 60px; top: 320px;">
+    <div class="win-bar" data-drag="winWeb"><span>Web App</span><span>⋮⋮</span></div>
+    <div class="win-body">
+      <iframe src="https://example.com"></iframe>
+    </div>
+  </div>
+
+  <!-- Dock -->
+  <div id="dock">
+    <button class="dock-btn" onclick="toggleWin('winNotes')">Jegyzet</button>
+    <button class="dock-btn" onclick="toggleWin('winWeb')">Web App</button>
+    <button class="dock-btn" onclick="scrollActive(180)">Görget ↓</button>
+  </div>
+
+  <script>
+    const video = document.getElementById('camVideo');
+    const cursor = document.getElementById('cursor');
+    const hud = document.getElementById('hud');
+
+    let topZ = 10;
+    let activeWin = document.getElementById('winNotes');
+    let dragTarget = null;
+    let dragOffset = { x: 0, y: 0 };
+    let wasPinching = false;
+    let smooth = { x: innerWidth / 2, y: innerHeight / 2 };
+
+    // Ablak fókusz és húzás (érintéssel és kurzorral is)
+    document.querySelectorAll('.win').forEach(win => {
+      win.addEventListener('pointerdown', () => {
+        activeWin = win;
+        win.style.zIndex = ++topZ;
+      });
+    });
+
+    document.querySelectorAll('[data-drag]').forEach(bar => {
+      bar.addEventListener('pointerdown', (e) => {
+        const win = document.getElementById(bar.dataset.drag);
+        dragTarget = win;
+        activeWin = win;
+        win.style.zIndex = ++topZ;
+        const r = win.getBoundingClientRect();
+        dragOffset = { x: e.clientX - r.left, y: e.clientY - r.top };
+      });
+    });
+
+    addEventListener('pointermove', (e) => {
+      if (!dragTarget) return;
+      dragTarget.style.left = (e.clientX - dragOffset.x) + 'px';
+      dragTarget.style.top = (e.clientY - dragOffset.y) + 'px';
+    });
+    addEventListener('pointerup', () => dragTarget = null);
+
+    function toggleWin(id) {
+      const el = document.getElementById(id);
+      el.style.display = el.style.display === 'none' ? 'flex' : 'none';
+      el.style.zIndex = ++topZ;
+    }
+
+    function scrollActive(dy) {
+      const body = activeWin?.querySelector('.win-body');
+      if (body) body.scrollBy({ top: dy, behavior: 'smooth' });
+    }
+
+    // Kéz-kurzor interakció
+    function applyGesturePointer(x, y, pinching) {
+      smooth.x += (x - smooth.x) * 0.28;
+      smooth.y += (y - smooth.y) * 0.28;
+
+      cursor.style.left = smooth.x + 'px';
+      cursor.style.top = smooth.y + 'px';
+      cursor.classList.toggle('pinch', pinching);
+
+      const el = document.elementFromPoint(smooth.x, smooth.y);
+      if (!el) return;
+
+      const win = el.closest?.('.win');
+      if (win) {
+        activeWin = win;
+        win.style.zIndex = ++topZ;
+      }
+
+      // Csippentés kezdete: húzás indul a fejlécen, vagy kattintás gombon
+      if (pinching && !wasPinching) {
+        const bar = el.closest?.('[data-drag]');
+        if (bar) {
+          dragTarget = document.getElementById(bar.dataset.drag);
+          const r = dragTarget.getBoundingClientRect();
+          dragOffset = { x: smooth.x - r.left, y: smooth.y - r.top };
+        } else if (el.tagName === 'BUTTON' || el.closest('button')) {
+          (el.closest('button') || el).click();
+        }
+      }
+
+      if (pinching && dragTarget) {
+        dragTarget.style.left = (smooth.x - dragOffset.x) + 'px';
+        dragTarget.style.top = (smooth.y - dragOffset.y) + 'px';
+      }
+
+      if (!pinching && wasPinching) {
+        dragTarget = null;
+      }
+      wasPinching = pinching;
+    }
+
+    // MediaPipe Hands
+    const hands = new Hands({
+      locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`
+    });
+    hands.setOptions({
+      maxNumHands: 1,
+      modelComplexity: 0,
+      minDetectionConfidence: 0.6,
+      minTrackingConfidence: 0.6
+    });
+
+    hands.onResults(res => {
+      const lm = res.multiHandLandmarks?.[0];
+      if (!lm) {
+        hud.textContent = 'Kéz keresése a hátsó kamerában...';
+        dragTarget = null;
+        wasPinching = false;
+        return;
+      }
+      const indexTip = lm[8];
+      const thumbTip = lm[4];
+      const dist = Math.hypot(indexTip.x - thumbTip.x, indexTip.y - thumbTip.y);
+      const pinching = dist < 0.055;
+
+      const px = indexTip.x * innerWidth;
+      const py = indexTip.y * innerHeight;
+      hud.textContent = pinching ? 'CSIPPENTÉS (fogás/katt)' : 'Kéz követve';
+      applyGesturePointer(px, py, pinching);
+    });
+
+    // KIZÁRÓLAG hátsó kamera
+    (async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { exact: 'environment' }, width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false
+        });
+        video.srcObject = stream;
+        await video.play();
+        hud.textContent = 'Hátsó kamera aktív';
+
+        const loop = async () => {
+          if (video.readyState >= 2) await hands.send({ image: video });
+          requestAnimationFrame(loop);
+        };
+        loop();
+      } catch (err) {
+        hud.textContent = 'Kamera hiba: ' + err.message;
+      }
+    })();
+  </script>
+</body>
+</html>
